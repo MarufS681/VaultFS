@@ -24,7 +24,34 @@ std::uint32_t get32(const Block& b, std::size_t p) {
 }
 }
 
-FileSystem::FileSystem(VirtualDisk& disk) : disk_(disk) {}
+FileSystem::FileSystem(VirtualDisk& disk, ReplicaStore* replicas) : disk_(disk), replicas_(replicas) {}
+bool FileSystem::readDataBlock(std::uint16_t n, Block& b) {
+    return replicas_ ? replicas_->read(n,b) : disk_.readBlock(n,b);
+}
+bool FileSystem::writeDataBlock(std::uint16_t n, const Block& b) {
+    return replicas_ ? replicas_->write(n,b) : disk_.writeBlock(n,b);
+}
+bool FileSystem::bootstrapReplicas() {
+    if (!mounted_ || !replicas_) return false;
+    // Existing Phase 3 files are migrated only when BOTH replica disks were just created.
+    for (std::size_t i=1;i<INODE_COUNT;++i) if (inodeUsed_[i]) {
+        std::vector<std::uint16_t> blocks;
+        if (!dataPointers(inodes_[i],blocks)) return false;
+        for (auto n:blocks) if (!replicas_->hasRecord(n)) {
+            Block b{};
+            if (!disk_.readBlock(n,b) || !replicas_->seed(n,b)) return false;
+        }
+    }
+    return true;
+}
+bool FileSystem::corruptFileBlock(unsigned diskNumber, const std::string& name, std::size_t fileBlock) {
+    if (!mounted_ || !replicas_) return false;
+    int slot=findEntry(name);
+    if (slot<0) return false;
+    std::vector<std::uint16_t> blocks;
+    if (!dataPointers(inodes_[entries_[slot].inode],blocks) || fileBlock>=blocks.size()) return false;
+    return replicas_->corrupt(diskNumber,blocks[fileBlock]);
+}
 bool FileSystem::readBlock(std::uint16_t n, Block& b) { return disk_.readBlock(n, b); }
 bool FileSystem::writeBlock(std::uint16_t n, const Block& b) { return disk_.writeBlock(n, b); }
 
@@ -255,7 +282,7 @@ bool FileSystem::writeFile(const std::string& name, const std::string& bytes) {
         const std::size_t offset=i*VirtualDisk::BLOCK_SIZE;
         const std::size_t count=std::min<std::size_t>(VirtualDisk::BLOCK_SIZE,bytes.size()-offset);
         std::copy_n(bytes.data()+offset,count,block.begin());
-        if (!writeBlock(allocated[i],block)) return rollback();
+        if (!writeDataBlock(allocated[i],block)) return rollback();
     }
     if (next.indirect!=INVALID && !writeBlock(next.indirect,indirect)) return rollback();
     // Write new inode/bitmap. Crash consistency across separate metadata blocks is not guaranteed.
@@ -275,7 +302,7 @@ bool FileSystem::readFile(const std::string& name, std::string& bytes) {
     result.reserve(n.size);
     for (auto id:blocks) {
         if (id<DATA_START || id>=VirtualDisk::TOTAL_BLOCKS || !blockUsed_[id]) return false;
-        Block block{}; if (!readBlock(id,block)) return false;
+        Block block{}; if (!readDataBlock(id,block)) return false;
         result.append(block.data(),std::min<std::size_t>(VirtualDisk::BLOCK_SIZE,n.size-result.size()));
     }
     bytes.swap(result);
