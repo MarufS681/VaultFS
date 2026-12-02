@@ -2,6 +2,7 @@
 #define VAULTFS_FILESYSTEM_H
 
 #include "VirtualDisk.h"
+#include "ReplicaStore.h"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -17,7 +18,9 @@ public:
     static constexpr std::uint16_t DATA_START = 6;
     static constexpr std::size_t MAX_FILE_BYTES = (DIRECT_COUNT + 2048) * VirtualDisk::BLOCK_SIZE;
 
-    explicit FileSystem(VirtualDisk& disk);
+    explicit FileSystem(VirtualDisk& disk, ReplicaStore* replicas = nullptr);
+    bool bootstrapReplicas(); // migrate existing Phase 3 data when replica disks first created
+    bool corruptFileBlock(unsigned diskNumber, const std::string& name, std::size_t fileBlock);
     bool format();             // Only on an already opened, newly created disk.
     bool mount();              // Read and validate existing persistent metadata.
     bool createFile(const std::string& name);
@@ -41,6 +44,7 @@ private:
     struct Entry { std::uint16_t inode = INVALID; std::string name; };
 
     VirtualDisk& disk_;
+    ReplicaStore* replicas_ = nullptr; // Phase 4 replica integration
     bool mounted_ = false;
     std::array<std::uint8_t, INODE_COUNT> inodeUsed_{};
     std::array<std::uint8_t, VirtualDisk::TOTAL_BLOCKS> blockUsed_{};
@@ -51,6 +55,8 @@ private:
     bool loadMetadata();
     bool readBlock(std::uint16_t index, std::array<char, VirtualDisk::BLOCK_SIZE>& bytes);
     bool writeBlock(std::uint16_t index, const std::array<char, VirtualDisk::BLOCK_SIZE>& bytes);
+    bool readDataBlock(std::uint16_t index, std::array<char, VirtualDisk::BLOCK_SIZE>& bytes);
+    bool writeDataBlock(std::uint16_t index, const std::array<char, VirtualDisk::BLOCK_SIZE>& bytes);
     std::uint16_t allocateBlock();
     std::uint16_t allocateInode();
     int findEntry(const std::string& name) const;
