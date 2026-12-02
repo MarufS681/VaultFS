@@ -1,190 +1,135 @@
 # VaultFS
 
-VaultFS is an educational inode-based replicated mini filesystem project implemented in C++17.
+**VaultFS: Design and Implementation of an Inode-Based Replicated Mini File System**
 
-## Project Objectives
+VaultFS is an educational mini filesystem implemented in **C++17**. It stores files in binary virtual disk images, manages files with inodes, and maintains three copies of file-data blocks with CRC32 integrity checking and replica-based recovery.
 
-- Virtual disk storage using binary files
-- Inode-based file management
-- Persistent filesystem metadata
-- File and directory operations
-- Three-copy file-data replication
-- CRC32 corruption detection
-- Automatic recovery from valid replicas
+## Implemented Features (through Phase 4)
 
-## Technologies
+- Fixed-size binary virtual disks, each with **256 blocks × 4096 bytes = 1 MiB**.
+- Inode-based file management, a superblock, inode/block allocation bitmaps, and direct plus single-indirect block pointers.
+- Create, overwrite, read, list, inspect, and delete files using a command-line interface.
+- Persistent file contents and filesystem metadata across normal application restarts.
+- Three-copy replication of **file-data blocks** across `disk1.bin`, `disk2.bin`, and `disk3.bin`.
+- CRC32 checksums of entire 4096-byte blocks; corrupted replicas are repaired from a valid copy during reads when one is available.
+- Deliberate single-replica corruption for demonstrating detection and recovery.
+- Automated tests for virtual disks, filesystem operations, and replication.
 
-- C++17
-- CMake
-- GCC / G++
-- Git
-- GDB
-- Windows API (VirtualDisk creation)
+**Scope note:** The primary filesystem's metadata is **not replicated**. Three images on one physical drive do not provide physical-device redundancy. VaultFS is a teaching prototype, not a production filesystem. It does not implement journaling, encryption, nested directories, or full disk-loss reconstruction.
 
-## Build Instructions
+## Technology
 
-On Windows with MinGW and CMake:
+- C++17; CMake (3.16+); GCC/MinGW or another supported C++ compiler
+- Windows API used for initial VirtualDisk creation
+- Git / GitHub for version history
+
+## Project Layout
+
+```text
+include/
+  VirtualDisk.h
+  FileSystem.h
+  ReplicaStore.h
+src/
+  VirtualDisk.cpp
+  FileSystem.cpp
+  ReplicaStore.cpp
+  main.cpp
+tests/
+  test_virtual_disk.cpp
+  test_file_system.cpp
+  test_replication.cpp
+docs/
+  PHASE4_PRESENTATION.md
+CMakeLists.txt
+README.md
+```
+
+## Build and Test (Windows PowerShell + MinGW)
+
+Run these commands from the project root:
 
 ```powershell
 cmake -S . -B build -G "MinGW Makefiles"
 cmake --build build
-```
-
-## Run
-
-After building the project on Windows, launch the VaultFS Phase 3 command-line interface:
-
-```powershell
-.\build\vaultfs.exe demo_phase3.bin
-```
-
-VaultFS creates a new filesystem if the specified virtual disk does not exist. If the disk already exists and contains a valid Phase 3 filesystem, VaultFS mounts it without formatting or overwriting existing data.
-
-### Available CLI Commands
-
-| Command | Description |
-|---|---|
-| `help` | Display available commands |
-| `ls` | List files |
-| `touch <name>` | Create an empty file |
-| `write <name> <text>` | Write text to a file |
-| `cat <name>` | Read file contents |
-| `rm <name>` | Delete a file |
-| `stat <name>` | Display file size |
-| `df` | Display free data blocks and inodes |
-| `exit` | Close the application |
-
-### Example
-
-```text
-touch hello.txt
-write hello.txt Hello from VaultFS!
-cat hello.txt
-ls
-df
-exit
-```
-
-To verify persistence, restart VaultFS using the same disk file:
-
-```powershell
-.\build\vaultfs.exe demo_phase3.bin
-```
-
-Then execute:
-
-```text
-cat hello.txt
-```
-
-Expected output:
-
-```text
-Hello from VaultFS!
-```
-
-### Automated Testing
-
-Run both Phase 2 and Phase 3 tests:
-
-```powershell
-cmake --build build
-ctest --test-dir build -V
-```
-
-On 10 November 2026, both registered automated tests passed on the Windows development environment (2/2).
-
-**Note:** Phase 3 provides a single-disk inode-based filesystem. Three-disk replication, CRC32 corruption detection and automatic replica recovery remain future development tasks.
-## Phase 2: VirtualDisk Layer
-
-The VirtualDisk module provides fixed-size virtual disk storage backed by binary files.
-
-### Disk Configuration
-
-| Property | Value |
-|---|---|
-| Block size | 4096 bytes |
-| Blocks per virtual disk | 256 |
-| Valid block indices | 0–255 |
-| Capacity per virtual disk | 1,048,576 bytes (1 MiB) |
-
-The planned architecture uses three virtual disks: `disk1.bin`, `disk2.bin`, and `disk3.bin`. The present module provides the foundation for managing these disks; the three-disk replication layer is not yet implemented.
-
-### Implemented Operations
-
-- `create()` — Creates a new virtual disk, initializes its blocks and prevents existing-file overwrites.
-- `open()` — Opens an existing virtual disk and validates its file size.
-- `close()` — Closes the disk stream and resets its state.
-- `writeBlock()` — Writes one 4096-byte block at a valid block index.
-- `readBlock()` — Reads one 4096-byte block at a valid block index.
-
-### Error Handling
-
-The module includes block-boundary validation, file-open state checks, read/write error detection, disk-size verification and creation-failure cleanup attempts.
-
-## Automated Testing
-
-The VirtualDisk test executable is registered with CTest as `VirtualDiskTest`.
-
-To build the test executable:
-
-```powershell
-cmake --build build --target test_virtual_disk
-```
-
-To run the automated test:
-
-```powershell
 ctest --test-dir build --output-on-failure
 ```
 
-For detailed test output:
+CTest registers `VirtualDiskTest`, `FileSystemTest`, and `ReplicationTest`. All three tests were **reported passing in the local Phase 4 development environment**; GitHub upload alone does not re-run them.
+
+## Run the Filesystem
+
+From the project root:
 
 ```powershell
-ctest --test-dir build -V
+.\build\vaultfs.exe .\disk1.bin
 ```
 
-The tests cover:
+If the primary disk image is absent, the program creates and formats it. It uses `disk2.bin` and `disk3.bin` next to the primary disk image for data replicas. Existing primary disk images are mounted rather than overwritten; invalid ones cause startup to abort. **Back up existing disk images before testing.**
 
-- Disk creation, opening and double-open protection
-- Block reading, writing and data verification
-- Persistence across disk close and reopen
-- First and last valid block access
-- Invalid block index rejection
-- Closed disk read/write protection
-- Double-close and reopen behavior
-- Missing disk protection
-- Incorrect disk-size rejection
-- Temporary test-disk cleanup
+If no command-line argument is given, the program defaults to `disk1.bin` in the working directory.
 
-Tests generate timestamp-based temporary disk filenames and perform cleanup during normal test completion. Existing data disks are not intentionally overwritten.
+### CLI Commands
 
-## Current Status
+| Command | Effect |
+|---|---|
+| `help` | Show supported commands |
+| `ls` | List files |
+| `touch <name>` | Create an empty file |
+| `write <name> <text>` | Write text, overwriting existing contents |
+| `cat <name>` | Read file; triggers CRC validation and replica repair when possible |
+| `rm <name>` | Delete a file |
+| `stat <name>` | Display file size |
+| `df` | Display free data blocks and inodes |
+| `corrupt <disk:1-3> <name> [file-block:0+]` | Corrupt one file-data block replica for testing |
+| `exit` or `quit` | Exit the CLI |
 
-**Phase 1:** Initial project setup, C++17 configuration, CMake integration, GitHub repositories and project documentation completed.
+### Example: Replication and Recovery
 
-**Phase 2:** VirtualDisk implementation and automated testing completed. The virtual disk supports fixed-size block storage, safe disk creation and opening, block read/write operations, error handling and persistence across restarts.
+Inside `vaultfs>`:
 
-**Phase 3:** Filesystem metadata and inode-based file management implemented and tested. The current implementation includes:
+```text
+touch demo.txt
+write demo.txt Hello from VaultFS!
+cat demo.txt
+corrupt 2 demo.txt
+cat demo.txt
+ls
+exit
+```
 
-- Superblock and persistent filesystem metadata
-- Inode table and allocation bitmaps
-- Direct and single-indirect block addressing
-- File creation, reading, writing and deletion
-- Filesystem persistence across application restarts
-- Command-line interface for filesystem operations
+The `corrupt` command changes one selected replica without updating the expected checksum. The following `cat` can detect that mismatch and repair it from a valid replica. This example requires a new or correctly initialized set of disk images.
 
-**Verification (10 November 2026):**
+### Example: Persistence
 
-- Windows CMake build: PASSED
-- VirtualDiskTest: PASSED
-- FileSystemTest: PASSED
-- Automated tests: 2/2 PASSED
-- CLI file creation, writing and reading: PASSED
-- File persistence after application restart: PASSED
+Restart with the **same primary disk path**:
 
-**Future Development:** Three-copy file-data replication, CRC32 integrity checking, corruption simulation and automatic recovery from a valid replica remain planned.
+```powershell
+.\build\vaultfs.exe .\disk1.bin
+```
 
-## Project Scope
+Then:
 
-VaultFS is an educational software engineering project and is not intended to replace a production filesystem.
+```text
+cat demo.txt
+```
+
+The stored text should still be available after a normal exit and restart.
+
+## Internal Design (Summary)
+
+- **VirtualDisk:** opens/creates a binary disk image, validates size and block indexes, reads and writes 4096-byte blocks.
+- **FileSystem:** manages superblock, inodes, allocation bitmaps, root-directory entries, file block allocation, metadata persistence, and file operations.
+- **ReplicaStore:** writes data replicas, keeps CRC32 catalog information, validates reads, and repairs corrupted copies using valid replicas.
+- **main.cpp:** wires together the three disks, mounts or formats the primary filesystem, initializes replicas, and runs the CLI.
+
+Refer to [`docs/PHASE4_PRESENTATION.md`](docs/PHASE4_PRESENTATION.md) for the Phase 4 implementation details, demo commands, and known limitations.
+
+## Development Progress
+
+- **Phase 1:** Project setup and build configuration.
+- **Phase 2:** VirtualDisk implementation and tests.
+- **Phase 3:** Inode-based filesystem, file operations, and persistence.
+- **Phase 4:** File-data replication, CRC32 corruption detection, recovery, integration, and tests.
+
+Further reliability and feature work is planned; the next phase's scope is not yet finalized.
